@@ -1,0 +1,24 @@
+[package]
+name = "pulsohid"
+version = "0.5.0"
+edition = "2021"
+description = "Panel nativo de periféricos para Windows"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies.windows-collections]
+version = "0.3"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Foundation", "Foundation_Collections", "Devices_Enumeration", "Devices_Lights", "Devices_Bluetooth", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "UI", "Win32_System_WinRT"]

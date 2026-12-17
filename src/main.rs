@@ -4,6 +4,7 @@
 #[cfg(windows)] mod inventory;
 #[cfg(windows)] mod hardware;
 mod profiles;
+mod mouse_preview;
 #[cfg(windows)] mod native;
 
 use serde::{Deserialize,Serialize};
@@ -21,7 +22,7 @@ struct Device { id: String, kind: Kind, bus: &'static str, detail: String, conta
 #[derive(Debug, Default)]
 enum Scan { #[default] Waiting, Done(Vec<Device>), Failed }
 #[derive(Default,Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
-struct Preference { alias: Option<String>, hidden: bool, #[serde(default)] model: u8 }
+struct Preference { alias: Option<String>, hidden: bool, #[serde(default)] model: u8, #[serde(default)] rotating: bool }
 type Preferences = BTreeMap<String,Preference>;
 #[derive(Default)]
 struct View { scan: Scan, page: usize, hidden_only: bool, prefs: Preferences }
@@ -55,7 +56,7 @@ impl Layout {
     }
     fn card(&self,i:usize)->(i32,i32,i32,i32) {
         let col=i as i32%self.columns; let row=i as i32/self.columns;
-        (self.x+col*(self.card+14),210+row*108,self.card,94)
+        (self.x+col*(self.card+14),239+row*106,self.card,92)
     }
     fn pair(&self)->i32 { (self.w-16)/2 }
 }
@@ -87,7 +88,7 @@ fn set_preference(view:&mut View,path:&Path,id:&str,change:impl FnOnce(&mut Pref
     let mut updated=read_preferences(path)?;
     let pref=updated.entry(id.to_string()).or_default();
     change(pref);
-    updated.retain(|_,p|p.alias.is_some()||p.hidden||p.model!=0);
+    updated.retain(|_,p|p.alias.is_some()||p.hidden||p.model!=0||p.rotating);
     write_preferences(path,&updated)?;
     view.prefs=updated; view.step(0);
     Ok(())
@@ -169,6 +170,23 @@ mod tests {
             let (x,y,w,h)=max.card(i);
             x>=max.x && x+w<=max.x+max.w && y+h<max.h
         }));
+    }
+    #[test] fn device_preview_preference_survives_reload() {
+        let root=std::env::temp_dir().join(format!("pulse-view-test-{}",std::process::id()));
+        let path=root.join("dispositivos.json");
+        let mut v=View::default();
+        set_preference(&mut v,&path,"mouse-1",|p|p.rotating=true).unwrap();
+        set_preference(&mut v,&path,"mouse-2",|p|p.model=2).unwrap();
+        let mut restored=View{prefs:read_preferences(&path).unwrap(),..View::default()};
+        assert!(restored.prefs["mouse-1"].rotating);
+        assert_eq!(restored.prefs["mouse-1"].model,0);
+        assert!(!restored.prefs["mouse-2"].rotating);
+        assert_eq!(restored.prefs["mouse-2"].model,2);
+        set_preference(&mut restored,&path,"mouse-1",|p|p.rotating=false).unwrap();
+        assert!(!read_preferences(&path).unwrap().contains_key("mouse-1"));
+        let old:Preference=serde_json::from_str(r#"{"alias":"Mi mouse","hidden":false,"model":1}"#).unwrap();
+        assert_eq!(old.model,1);assert!(!old.rotating);
+        fs::remove_file(path).unwrap();fs::remove_dir(root).unwrap();
     }
     #[test] fn label_constraints_allow_accents_but_no_control_codes() {
         assert!(valid_name("Teclado de Norvy")); assert!(valid_name("Ratón")); assert!(!valid_name("a\nb"));

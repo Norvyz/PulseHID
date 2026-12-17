@@ -1,4 +1,4 @@
-﻿use super::{io,Path,PathBuf,fs,valid_name,write_preferences,BTreeMap};
+﻿use super::{io,Path,PathBuf,fs,write_preferences,BTreeMap};
 use serde::{Deserialize,Serialize};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -29,20 +29,28 @@ pub const PRESETS:[(&str,Settings);5]=[
     ("Lectura",   Settings{speed:8, double_ms:500,wheel:1}),
 ];
 
-pub fn path()->Option<PathBuf>{super::preference_path().map(|p|p.with_file_name("perfiles.json"))}
-pub fn load(p:&Path)->io::Result<Profiles>{
+// Fixed slots are stored separately so previously named profiles remain untouched.
+pub fn path()->Option<PathBuf>{
+    super::preference_path().map(|p|p.with_file_name("perfiles-fijos.json"))
+}
+fn load(p:&Path)->io::Result<Profiles>{
     match fs::read(p){
         Ok(b)=>serde_json::from_slice(&b).map_err(io::Error::other),
         Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(Profiles::new()),
         Err(e)=>Err(e),
     }
 }
-pub fn save(p:&Path,name:&str,settings:Settings)->io::Result<()> {
-    let name=name.trim();
-    if name.is_empty()||!valid_name(name)||!settings.valid(){return Err(io::Error::other("Perfil no vǭlido"));}
+const KEYS:[&str;5]=["office","precision","gaming","media","reading"];
+pub fn preset(p:Option<&Path>,index:usize)->io::Result<Settings>{
+    let (_,default)=*PRESETS.get(index).ok_or_else(||io::Error::other("Perfil no válido"))?;
+    let Some(path)=p else{return Ok(default)};
+    let saved=load(path)?;
+    Ok(saved.get(KEYS[index]).copied().filter(|value|value.valid()).unwrap_or(default))
+}
+pub fn save(p:&Path,index:usize,settings:Settings)->io::Result<()> {
+    let key=*KEYS.get(index).filter(|_|settings.valid()).ok_or_else(||io::Error::other("Perfil no válido"))?;
     let mut data=load(p)?;
-    if data.len()>=50 && !data.contains_key(name){return Err(io::Error::other("Mǭximo 50 perfiles"));}
-    data.insert(name.into(),settings);
+    data.insert(key.into(),settings);
     write_preferences(p,&data)
 }
 #[cfg(test)]
@@ -55,14 +63,22 @@ mod tests{
         assert!(Settings::parse("10","0","3").is_none());
         assert!(Settings::parse("10","500","101").is_none());
     }
-    #[test] fn saves_named_profiles_without_changing_others(){
-        let dir=std::env::temp_dir().join(format!("pulso-profiles-{}",std::process::id()));
-        let p=dir.join("test.json");
+    #[test] fn saves_only_the_selected_preset_and_preserves_legacy(){
+        let dir=std::env::temp_dir().join(format!("pulso-fixed-{}",std::process::id()));
+        let p=dir.join("perfiles-fijos.json");
+        let legacy=dir.join("perfiles.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&legacy,b"datos anteriores").unwrap();
         let a=Settings::parse("10","500","3").unwrap();
         let b=Settings::parse("15","300","Pantalla").unwrap();
-        save(&p,"Trabajo",a).unwrap();save(&p,"Juego",b).unwrap();save(&p,"Trabajo",b).unwrap();
-        assert_eq!(load(&p).unwrap(),Profiles::from([("Juego".into(),b),("Trabajo".into(),b)]));
-        fs::remove_file(p).unwrap();let _=fs::remove_dir(dir);
+        assert_eq!(preset(Some(&p),2).unwrap(),PRESETS[2].1);
+        save(&p,2,a).unwrap();save(&p,0,a).unwrap();save(&p,2,b).unwrap();
+        assert_eq!(preset(Some(&p),0).unwrap(),a);
+        assert_eq!(preset(Some(&p),2).unwrap(),b);
+        assert_eq!(preset(Some(&p),1).unwrap(),PRESETS[1].1);
+        assert!(save(&p,50,b).is_err());
+        assert_eq!(fs::read(&legacy).unwrap(),b"datos anteriores");
+        fs::remove_file(p).unwrap();fs::remove_file(legacy).unwrap();let _=fs::remove_dir(dir);
     }
     #[test] fn presets_are_valid(){
         for (name,s) in PRESETS { assert!(s.valid(),"{name}"); }
